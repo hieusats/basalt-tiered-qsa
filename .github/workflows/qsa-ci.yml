@@ -1,0 +1,50 @@
+name: qsa-ci
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  ci-ok:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Verify checked-out HEAD
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$EXPECTED_HEAD" ]; then
+            echo "HEAD $actual does not match pull request head $EXPECTED_HEAD" >&2
+            exit 1
+          fi
+          echo "HEAD $actual matches pull request head"
+
+      - name: Flag table
+        run: python3 -B tools/flags/gen.py --check
+
+      - name: Benchmark fixture tests
+        run: python3 -B -m unittest tools.test_bench_fixtures -v
+
+      - name: QSA tests
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(tools/test_qsa_*.py)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "no tools/test_qsa_*.py files found"
+            exit 0
+          fi
+          printf 'discovered %s QSA test file(s):\n' "${#files[@]}"
+          printf '  %s\n' "${files[@]}"
+          python3 -B -m unittest discover -s tools -p 'test_qsa_*.py' -v
